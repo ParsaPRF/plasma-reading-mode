@@ -1,0 +1,3 @@
+moon-fill.svg — from Phosphor Icons (https://phosphoricons.com)
+Copyright (c) Phosphor Icons
+Licensed under the MIT License: https://github.com/phosphor-icons/core/blob/main/LICENSE

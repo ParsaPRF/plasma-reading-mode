@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Amir Parsa Fatholahi",
+                "Email": "parsa.fatholahi@gmail.com"
+            }
+        ],
+        "Category": "Accessibility",
+        "Description": "One-click control of KWin's night light: drop the screen colour temperature and read comfortably",
+        "Icon": "weather-clear-night",
+        "Id": "org.parsa.readingmode",
+        "License": "MIT",
+        "Name": "Reading Mode",
+        "Version": "1.0.0",
+        "Website": "https://github.com/ParsaPRF/plasma-reading-mode",
+        "BugReportUrl": "https://github.com/ParsaPRF/plasma-reading-mode/issues"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
