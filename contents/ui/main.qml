@@ -8,6 +8,7 @@ import QtQuick.Layouts
 
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as P5Support
+import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.kirigami as Kirigami
@@ -15,10 +16,12 @@ import org.kde.kirigami as Kirigami
 PlasmoidItem {
     id: root
 
-    // Panel widgets must show the compact representation. Without pinning this,
-    // the shell keeps the applet "expanded" and, since there is no
-    // fullRepresentation to show at that moment, the panel draws nothing.
+    // This widget has no full representation on purpose: it is a one-click
+    // toggle, not a popup. Without a popup there is nothing for the panel to
+    // "expand" into, so every click reaches the MouseArea below — that is what
+    // makes repeated clicks reliable.
     expanded: false
+    preferredRepresentation: compactRepresentation
 
     // Absolute path of the helper shipped inside the package
     // ("file:///home/x/.local/.../contents/scripts/reading-mode.sh" -> "/home/x/...").
@@ -37,6 +40,14 @@ PlasmoidItem {
         property int temperature: 4000
         property bool ready: false
         property int seq: 0
+        property real lastAction: 0
+    }
+
+    // If anything (the panel, an accessibility action) tries to expand this
+    // applet, undo it right away — an open popup would eat the next click.
+    onExpandedChanged: {
+        if (expanded)
+            expanded = false;
     }
 
     toolTipMainText: i18n("Reading Mode")
@@ -72,17 +83,25 @@ PlasmoidItem {
 
         MouseArea {
             anchors.fill: parent
-            onClicked: root.act("toggle")
+            // keep the panel/containment from swallowing presses meant for us
+            preventStealing: true
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            onClicked: root.toggleNow()
             onWheel: function (wheel) {
                 if (wheel.angleDelta.y > 0)
-                    root.act("temp -200");
+                    root.stepNow(-200);
                 else if (wheel.angleDelta.y < 0)
-                    root.act("temp +200");
+                    root.stepNow(200);
             }
         }
     }
 
+
     // ── popup ───────────────────────────────────────────────────────────────
+    // Plasma requires a full representation: without one the applet stays
+    // "expanded" with nothing to show and the panel stays empty. The click
+    // handler below pins `expanded` back to false, so this popup never steals
+    // the clicks meant to toggle the tint.
     fullRepresentation: PlasmaExtras.Representation {
         Layout.preferredWidth: 240
         Layout.preferredHeight: 190
@@ -116,7 +135,7 @@ PlasmoidItem {
                 PlasmaComponents3.Button {
                     Layout.fillWidth: true
                     text: i18n("Cooler")
-                    onClicked: root.act("temp +200")
+                    onClicked: root.stepNow(200)
                 }
 
                 PlasmaComponents3.Label {
@@ -128,19 +147,51 @@ PlasmoidItem {
                 PlasmaComponents3.Button {
                     Layout.fillWidth: true
                     text: i18n("Warmer")
-                    onClicked: root.act("temp -200")
+                    onClicked: root.stepNow(-200)
                 }
             }
 
             PlasmaComponents3.Button {
                 Layout.fillWidth: true
                 text: state.active ? i18n("Turn Off") : i18n("Turn On")
-                onClicked: root.act("toggle")
+                onClicked: root.toggleNow()
             }
 
             Item { Layout.fillHeight: true }
         }
     }
+
+    // ── right-click menu ────────────────────────────────────────────────────
+    Plasmoid.contextualActions: [
+        PlasmaCore.Action {
+            text: root.active ? i18n("Turn Off") : i18n("Turn On")
+            icon.name: root.active ? "weather-clear-night" : "weather-clear-night-symbolic"
+            onTriggered: root.toggleNow()
+        },
+        PlasmaCore.Action {
+            text: i18n("Warmer (−200 K)")
+            enabled: root.temperature > 2500
+            onTriggered: root.stepNow(-200)
+        },
+        PlasmaCore.Action {
+            text: i18n("Cooler (+200 K)")
+            enabled: root.temperature < 6500
+            onTriggered: root.stepNow(200)
+        },
+        PlasmaCore.Action {
+            text: i18n("Reading preset (3400 K)")
+            onTriggered: root.setNow(3400)
+        },
+        PlasmaCore.Action {
+            text: i18n("Evening preset (4000 K)")
+            onTriggered: root.setNow(4000)
+        },
+        PlasmaCore.Action {
+            text: i18n("Open Night Light settings")
+            icon.name: "preferences-system"
+            onTriggered: root.openSettings()
+        }
+    ]
 
     // ── helper plumbing ─────────────────────────────────────────────────────
     P5Support.DataSource {
@@ -163,18 +214,61 @@ PlasmoidItem {
         runner.connectSource(command + " " + state.seq);
     }
 
-    function runHelper(args) {
+    function helperCommand(args) {
         // the path is quoted because it may contain spaces
-        run("bash '" + root.helper.replace(/'/g, "'\\''") + "' " + args);
+        return "bash '" + root.helper.replace(/'/g, "'\\''") + "' " + args;
+    }
+
+    function runHelper(args) {
+        run(helperCommand(args));
     }
 
     function refresh() {
-        run("bash '" + root.helper.replace(/'/g, "'\\''") + "' status");
+        run(helperCommand("status"));
     }
 
-    // Run an action, then re-read the state once the helper has finished.
-    function act(args) {
-        runHelper(args);
+    function openSettings() {
+        state.seq += 1;
+        runner.connectSource("systemsettings kcm_nightlight " + state.seq);
+    }
+
+    // Ignore a second press that arrives right after the first one: a double
+    // click must not toggle the tint twice.
+    function claimed() {
+        const now = Date.now();
+        if (now - state.lastAction < 600)
+            return false;
+        state.lastAction = now;
+        return true;
+    }
+
+    // Click: flip the icon immediately, then let the helper confirm.
+    function toggleNow() {
+        if (!claimed())
+            return;
+        state.active = !state.active;
+        state.ready = true;
+        runHelper("toggle");
+        refreshTimer.restart();
+    }
+
+    function stepNow(delta) {
+        if (!claimed())
+            return;
+        const target = Math.max(2500, Math.min(6500, state.temperature + delta));
+        state.temperature = target;
+        state.ready = true;
+        runHelper("temp " + (delta > 0 ? "+" : "") + delta);
+        refreshTimer.restart();
+    }
+
+    function setNow(kelvin) {
+        if (!claimed())
+            return;
+        state.temperature = kelvin;
+        state.active = true;
+        state.ready = true;
+        runHelper("on " + kelvin);
         refreshTimer.restart();
     }
 

@@ -24,10 +24,13 @@ reboots and shows up in *System Settings* like any other night-light change.
 
 - **One click to toggle** the night light from the panel.
 - **Scroll to adjust warmth** — 200 K per step, 2500 K → 6500 K.
-- **Popup controls** — *Warmer*, *Cooler*, *Turn On/Off*.
+- **Right-click menu** — *Turn On/Off*, *Warmer*, *Cooler*, two presets and a
+  shortcut to the Night Light settings page.
 - **Remembers your setting.** Everything is stored in `kwinrc`, so the tint
   comes back after a reboot and stays in sync with *System Settings → Display &
   Monitor → Night Light*.
+- **Instant feedback.** The moon flips colour the moment you click; the helper
+  confirms the real state right after.
 - **Zero background process.** The widget shells out to a small script only when
   you interact with it, plus one cheap status poll every 10 seconds.
 - **Works on Wayland and X11.** No `redshift`, no `gammastep`, no X11-only tricks.
@@ -192,6 +195,16 @@ systemctl --user restart plasma-plasmashell
 **The widget is invisible after adding it.**
 Restart the shell: `systemctl --user restart plasma-plasmashell`. Plasma caches
 applet QML, so a freshly installed widget usually needs one restart.
+
+**A click seems to do nothing.**
+Click the moon again, or use the right-click menu → *Turn On/Off*. The widget
+deliberately has no popup: on Plasma, a panel applet popup would take the first
+click for itself and swallow the ones after it, which is exactly the bug fixed in
+1.1.0. If it still misbehaves, run the helper directly and check the output:
+
+```bash
+~/.local/share/plasma/plasmoids/org.parsa.readingmode/contents/scripts/reading-mode.sh toggle
+```
 
 **The moon stays grey / does not respond.**
 Check that the helper can see the night light:
