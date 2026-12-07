@@ -155,6 +155,22 @@ busctl --user call org.kde.KWin /Plugins org.kde.KWin.Plugins LoadPlugin s night
 The result is immediate *and* persistent, without restarting KWin. The widget
 just runs `reading-mode.sh` and parses its one-line output.
 
+### Turning it off takes two steps
+
+Unloading the plugin does **not** reset the colour transformation KWin already
+applied to the output — the plugin is destroyed, the transform stays, and the
+screen keeps the tint even though `enabled` reports `false`. That is why
+`reading-mode.sh off` first pushes a neutral 6500 K through the normal apply
+path (which overwrites the stale transformation) and only then switches the
+plugin off:
+
+```text
+off  =  apply 6500 K   ->   Active=false + reload
+```
+
+Your chosen warmth is kept separately in `~/.config/reading-mode/reading-mode.conf`,
+so turning the light off never loses it.
+
 ## Uninstall
 
 ```bash

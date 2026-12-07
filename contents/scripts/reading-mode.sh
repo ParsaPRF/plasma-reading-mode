@@ -22,6 +22,8 @@ OBJECT="/org/kde/KWin/NightLight"
 IFACE="org.kde.KWin.NightLight"
 
 DEFAULT_TEMP=4000
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/reading-mode"
+CONF_FILE="$CONF_DIR/reading-mode.conf"
 MIN_TEMP=2500
 MAX_TEMP=6500
 DAY_TEMP=6500
@@ -82,17 +84,33 @@ clamp() {
     printf '%s' "$n"
 }
 
-load_temp() {
-    local t
-    t=$(rc_get NightTemperature)
-    case "$t" in ''|*[!0-9]*) printf '%s' "$DEFAULT_TEMP" ;; *) printf '%s' "$t" ;; esac
+# The stored preference lives in our own file: turning the light off has to
+# write 6500 into NightTemperature, which must not clobber the user's choice.
+load_pref() {
+    local t=""
+    if [ -r "$CONF_FILE" ]; then
+        t=$(sed -n 's/^TEMPERATURE=\([0-9][0-9]*\)$/\1/p' "$CONF_FILE" | tail -n1)
+    fi
+    if [ -n "$t" ]; then printf '%s' "$t"; else printf '%s' "$DEFAULT_TEMP"; fi
+}
+
+save_pref() {
+    mkdir -p "$CONF_DIR" 2>/dev/null || return 0
+    printf 'TEMPERATURE=%s\n' "$1" > "$CONF_FILE" 2>/dev/null || true
 }
 
 is_on() {
+    local e
+    e=$(prop enabled)
+    case "$e" in
+        true)  return 0 ;;
+        false) return 1 ;;
+    esac
     case "$(rc_get Active)" in true|1) return 0 ;; *) return 1 ;; esac
 }
 
-apply() { # apply TEMP
+# Write "warm the screen to TEMP" into kwinrc and make KWin apply it.
+apply_temp() { # apply_temp KELVIN
     rc_set Mode 0
     rc_set DayTemperature "$DAY_TEMP"
     rc_set NightTemperature "$1"
@@ -103,27 +121,38 @@ apply() { # apply TEMP
 turn_on() {
     require
     local t
-    t=$(clamp "${1:-$(load_temp)}")
-    apply "$t"
+    t=$(clamp "${1:-$(load_pref)}")
+    save_pref "$t"
+    apply_temp "$t"
     [ "$(prop enabled)" = "true" ] || die "night light did not turn on"
     say "on $t"
 }
 
 turn_off() {
     require
+    # KWin does not reset the colour transformation of an output when the night
+    # light plugin is unloaded, so simply setting Active=false leaves the last
+    # tint on screen. Push a neutral temperature through the normal "apply"
+    # path first — that overwrites the stale transformation — and only then
+    # switch the plugin off for good.
+    apply_temp "$DAY_TEMP"
+    sleep 0.2
     rc_set Active false
     reload_plugin
     [ "$(prop enabled)" = "false" ] || die "night light did not turn off"
-    say "off $(load_temp)"
+    say "off $(load_pref)"
 }
 
 toggle() { if is_on; then turn_off; else turn_on; fi; }
 
 show_status() {
     if plugin_available && is_on; then
-        say "on $(load_temp)"
+        local t
+        t=$(prop currentTemperature)
+        case "$t" in ''|*[!0-9]*) t=$(load_pref) ;; esac
+        say "on $t"
     else
-        say "off $(load_temp)"
+        say "off $(load_pref)"
     fi
 }
 
@@ -131,10 +160,10 @@ adjust_temp() {
     local delta="${1:-}" cur new
     case "$delta" in ''|*[!0-9+-]*) die "invalid step: '$delta' (e.g. +200 or -200)" ;; esac
     case "$delta" in +*|-*) ;; *) delta="+$delta" ;; esac
-    cur=$(load_temp)
+    cur=$(load_pref)
     new=$(clamp "$(( cur + delta ))")
-    rc_set NightTemperature "$new"
-    if is_on; then apply "$new"; fi
+    save_pref "$new"
+    if is_on; then apply_temp "$new"; fi
     say "temp $new"
 }
 
